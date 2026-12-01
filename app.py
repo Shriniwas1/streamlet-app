@@ -14,6 +14,8 @@ import seaborn as sns
 import streamlit as st
 from matplotlib.ticker import FuncFormatter, PercentFormatter
 
+# Data validation and chart options are kept as constants so UI and checks use
+# the same canonical names.
 REQUIRED_COLUMNS = ["Channel", "Spend", "Impressions", "Clicks", "Conversions", "Revenue"]
 
 CHANNEL_COLORS = {
@@ -128,12 +130,15 @@ PROFILES = [
 
 
 def generate_sample_data(seed: int = 42) -> pd.DataFrame:
-    """Build a coherent campaign table: spend drives a funnel and revenue."""
+    """Build a deterministic campaign table: spend drives the funnel and revenue."""
+    # A NumPy generator makes regenerated sample data reproducible.
     rng = np.random.default_rng(seed)
     rows: list[dict] = []
 
+    # Create several campaigns for every sample channel profile.
     for profile in PROFILES:
         for name in profile["campaigns"]:
+            # Randomize each campaign while keeping it within its channel profile.
             spend = round(float(rng.uniform(*profile["spend"])), 2)
             roas = profile["roas"] * float(rng.uniform(0.92, 1.08))
             aov = round(profile["aov"] * float(rng.uniform(0.92, 1.08)), 2)
@@ -141,6 +146,7 @@ def generate_sample_data(seed: int = 42) -> pd.DataFrame:
             conversions = max(1, int(round(revenue_target / aov)))
             revenue = round(conversions * aov, 2)
 
+            # Derive funnel counts from channel CTR and conversion-rate profiles.
             cvr = float(np.clip(profile["cvr"] * rng.uniform(0.9, 1.1), 0.005, 0.5))
             ctr = float(np.clip(profile["ctr"] * rng.uniform(0.9, 1.1), 0.001, 0.3))
             clicks = max(conversions, int(round(conversions / cvr)))
@@ -162,7 +168,8 @@ def generate_sample_data(seed: int = 42) -> pd.DataFrame:
 
 
 def prepare_campaigns(df: pd.DataFrame) -> tuple[pd.DataFrame, int]:
-    """Validate an uploaded or generated table and drop unusable rows."""
+    """Normalize, validate, and clean an uploaded or generated campaign table."""
+    # Normalize column names before locating required fields.
     renamed = df.rename(
         columns={
             column: {name.lower(): name for name in REQUIRED_COLUMNS + ["Campaign"]}.get(
@@ -179,11 +186,14 @@ def prepare_campaigns(df: pd.DataFrame) -> tuple[pd.DataFrame, int]:
             + ". Expected columns are Channel, Spend, Impressions, Clicks, Conversions, and Revenue."
         )
 
+    # Preserve only the fields used by calculations and the dashboard.
     out = renamed[REQUIRED_COLUMNS + (["Campaign"] if "Campaign" in renamed.columns else [])].copy()
     out["Channel"] = out["Channel"].astype("string").str.strip()
+    # Convert numeric text into numbers; invalid values become missing data.
     for column in REQUIRED_COLUMNS[1:]:
         out[column] = pd.to_numeric(out[column], errors="coerce")
 
+    # Remove missing, unnamed, negative, or invalid-spend rows and report the count.
     before = len(out)
     out = out.dropna(subset=REQUIRED_COLUMNS)
     out = out[out["Channel"].ne("")]
@@ -200,6 +210,7 @@ def prepare_campaigns(df: pd.DataFrame) -> tuple[pd.DataFrame, int]:
     out["Spend"] = out["Spend"].astype(float)
     out["Revenue"] = out["Revenue"].astype(float)
 
+    # Generate campaign labels when the optional Campaign column is absent or blank.
     if "Campaign" not in out.columns:
         out["Campaign"] = pd.Series(pd.NA, index=out.index, dtype="string")
     else:
@@ -214,7 +225,7 @@ def prepare_campaigns(df: pd.DataFrame) -> tuple[pd.DataFrame, int]:
 
 
 def channel_summary(df: pd.DataFrame) -> pd.DataFrame:
-    """Aggregate campaigns and compute ROI from channel totals."""
+    """Aggregate campaigns by channel and calculate all display metrics."""
     summary = (
         df.groupby("Channel", as_index=False)
         .agg(
@@ -276,6 +287,7 @@ def allocate_budget(summary: pd.DataFrame, budget: float, min_share_pct: float) 
 
 
 def channel_options(df: pd.DataFrame) -> list[str]:
+    """Return available channels in preferred sample order, then alphabetic discovery order."""
     present = set(df["Channel"])
     ordered = [channel for channel in CHANNEL_COLORS if channel in present]
     ordered.extend(channel for channel in dict.fromkeys(df["Channel"]) if channel not in ordered)
@@ -283,6 +295,7 @@ def channel_options(df: pd.DataFrame) -> list[str]:
 
 
 def color_map(channels: list[str]) -> dict[str, str]:
+    """Map each channel to a stable chart color, with fallbacks for new names."""
     mapping = dict(CHANNEL_COLORS)
     unknown = [channel for channel in channels if channel not in mapping]
     for index, channel in enumerate(unknown):
@@ -291,6 +304,7 @@ def color_map(channels: list[str]) -> dict[str, str]:
 
 
 def money(value: float, decimals: int = 0) -> str:
+    """Format a numeric value as an explicitly signed or unsigned dollar amount."""
     sign = "-" if value < 0 else ""
     return f"{sign}${abs(value):,.{decimals}f}"
 
@@ -309,6 +323,7 @@ def style_chart(
     height: int = 420,
     grid_axis: str = "y",
 ) -> plt.Figure:
+    """Apply the shared Seaborn/Matplotlib size, typography, grid, and spine styles."""
     fig.set_size_inches(10, height / 100, forward=True)
     fig.patch.set_facecolor("white")
     ax.set_facecolor("white")
@@ -327,6 +342,7 @@ def style_chart(
 
 
 def empty_chart(title: str) -> plt.Figure:
+    """Create a neutral Matplotlib figure for selections with no available data."""
     fig, ax = plt.subplots(figsize=(10, 4.2))
     fig.patch.set_facecolor("white")
     ax.set_facecolor("white")
@@ -346,6 +362,7 @@ def empty_chart(title: str) -> plt.Figure:
 
 
 def render_chart(fig: plt.Figure) -> None:
+    """Render a Matplotlib figure in Streamlit, then release the figure from memory."""
     try:
         st.pyplot(fig, use_container_width=True)
     finally:
@@ -353,6 +370,7 @@ def render_chart(fig: plt.Figure) -> None:
 
 
 def _set_value_formatter(ax: plt.Axes, axis: str, metric: str) -> None:
+    """Apply the appropriate currency, percentage, or count format to a chart axis."""
     formatter: FuncFormatter | PercentFormatter
     if metric == "ROI":
         formatter = FuncFormatter(lambda value, _: f"{value:,.1f}%")
@@ -373,6 +391,7 @@ def _set_value_formatter(ax: plt.Axes, axis: str, metric: str) -> None:
 
 
 def spend_revenue_chart(summary: pd.DataFrame) -> plt.Figure:
+    """Build grouped Seaborn bars comparing spend and revenue for each channel."""
     if summary.empty:
         return empty_chart("Spend and revenue by channel")
     data = (
@@ -411,6 +430,7 @@ def metric_chart(
     chart_view: str,
     colors: dict[str, str],
 ) -> plt.Figure:
+    """Build a vertical, horizontal, or line chart for one selectable channel metric."""
     if metric not in CHART_METRICS:
         raise ValueError(f"Unsupported chart metric: {metric}")
     if chart_view not in CHART_VIEWS:
@@ -468,10 +488,12 @@ def metric_chart(
 
 
 def conversions_chart(summary: pd.DataFrame, colors: dict[str, str]) -> plt.Figure:
+    """Build the dedicated conversions bar chart used by the ROI dashboard section."""
     return metric_chart(summary, "Conversions", "Vertical bars", colors)
 
 
 def roi_chart(summary: pd.DataFrame, colors: dict[str, str]) -> plt.Figure:
+    """Build a horizontal, zero-centered ROI chart sorted from lowest to highest."""
     if summary.empty:
         return empty_chart("ROI by channel")
     ordered = summary[["Channel", "ROI"]].copy()
@@ -503,6 +525,7 @@ def roi_chart(summary: pd.DataFrame, colors: dict[str, str]) -> plt.Figure:
 
 
 def comparison_chart(plan: pd.DataFrame, budget: float) -> plt.Figure:
+    """Compare the historical spend mix with the recommended budget for the same total."""
     if plan.empty:
         return empty_chart("Historical mix vs recommended budget")
     data = plan[["Channel", "Historical share", "Recommended budget"]].copy()
@@ -539,6 +562,7 @@ def comparison_chart(plan: pd.DataFrame, budget: float) -> plt.Figure:
 
 
 def allocation_chart(plan: pd.DataFrame, colors: dict[str, str]) -> plt.Figure:
+    """Build a donut chart showing only channels with a positive recommended budget."""
     if plan.empty or "Recommended budget" not in plan.columns:
         return empty_chart("Recommended budget share")
     values = pd.to_numeric(plan["Recommended budget"], errors="coerce")
@@ -574,6 +598,7 @@ def allocation_chart(plan: pd.DataFrame, colors: dict[str, str]) -> plt.Figure:
 
 
 def apply_theme() -> None:
+    """Apply the shared Seaborn theme and dashboard CSS used throughout the app."""
     sns.set_theme(
         style="whitegrid",
         context="notebook",
@@ -599,6 +624,8 @@ def apply_theme() -> None:
 
 
 def performance_table(summary: pd.DataFrame) -> None:
+    """Render channel performance and its Streamlit-formatted numeric columns."""
+    # Select only the columns intended for the visible performance table.
     table = summary[
         [
             "Channel",
@@ -619,6 +646,7 @@ def performance_table(summary: pd.DataFrame) -> None:
         table,
         hide_index=True,
         use_container_width=True,
+        # Streamlit column configuration supplies consistent currency and percent formats.
         column_config={
             "Campaigns": st.column_config.NumberColumn(format="%d"),
             "Spend": st.column_config.NumberColumn(format="$%.0f"),
@@ -636,6 +664,8 @@ def performance_table(summary: pd.DataFrame) -> None:
 
 
 def budget_table(plan: pd.DataFrame) -> None:
+    """Render the budget recommendation and projection table."""
+    # Select the allocation inputs and outputs that are useful to the user.
     table = plan[
         [
             "Channel",
@@ -663,12 +693,17 @@ def budget_table(plan: pd.DataFrame) -> None:
 
 
 def render_extremes(summary: pd.DataFrame) -> None:
+    """Render highest-ROI and, when available, lowest-ROI summary cards."""
+    # The summary is sorted by ROI, so the first and last rows are the extremes.
     best = summary.iloc[0]
     worst = summary.iloc[-1]
+    # Use two cards only when multiple channels are available.
     columns = st.columns(2 if len(summary) > 1 else 1)
     cards = [(columns[0], "Highest ROI", best)]
+    # Append the lowest-ROI card for comparisons across multiple channels.
     if len(summary) > 1:
         cards.append((columns[1], "Lowest ROI", worst))
+    # Render each extreme inside a bordered Streamlit card.
     for column, label, row in cards:
         with column:
             with st.container(border=True):
@@ -681,6 +716,8 @@ def render_extremes(summary: pd.DataFrame) -> None:
 
 
 def main() -> None:
+    """Configure the Streamlit app and coordinate data, controls, charts, and exports."""
+    # Configure the browser title, icon, layout, and sidebar before rendering widgets.
     st.set_page_config(
         page_title="Marketing ROI Dashboard",
         page_icon="📈",
@@ -689,6 +726,7 @@ def main() -> None:
     )
     apply_theme()
 
+    # Render the dashboard title and a short explanation.
     st.markdown(
         """
         <p style="letter-spacing:.08em;text-transform:uppercase;color:#5B6B7C;
@@ -702,9 +740,11 @@ def main() -> None:
         unsafe_allow_html=True,
     )
 
+    # Generate a repeatable sample once and expose it as a downloadable CSV.
     sample = generate_sample_data()
     st.sidebar.header("Controls")
     source = st.sidebar.radio("Data", ["Sample dataset", "Upload CSV"], index=0)
+    # The sample download remains available even when uploaded data is selected.
     st.sidebar.download_button(
         "Download sample CSV",
         sample.to_csv(index=False).encode("utf-8"),
@@ -714,20 +754,25 @@ def main() -> None:
     )
 
     uploaded = None
+    # A file uploader is shown only while upload mode is active.
     if source == "Upload CSV":
         uploaded = st.sidebar.file_uploader("Campaign CSV", type=["csv"])
 
+    # Use uploaded data when present; otherwise fall back to the generated sample.
     if uploaded is not None:
         try:
             campaigns, dropped = prepare_campaigns(pd.read_csv(uploaded))
         except ValueError as error:
+            # Validation errors explain which required fields or usable rows are missing.
             st.error(str(error))
             st.stop()
         except (pd.errors.EmptyDataError, pd.errors.ParserError, UnicodeDecodeError):
+            # Parsing and decoding errors receive a separate user-friendly message.
             st.error("The file could not be read. Save it as a CSV and try again.")
             st.stop()
         data_label = "Uploaded file"
     else:
+        # The sample source is already known to be valid.
         campaigns, dropped = prepare_campaigns(sample)
         data_label = "Sample dataset"
         if source == "Upload CSV":
@@ -736,6 +781,7 @@ def main() -> None:
     if dropped:
         st.warning(f"Skipped {dropped} row{'s' if dropped != 1 else ''} with missing values, blank channels, or spend of zero.")
 
+    # Reset channel selections when the available channel list changes.
     options = channel_options(campaigns)
     option_key = tuple(options)
     if st.session_state.get("_channel_options") != option_key:
@@ -743,11 +789,13 @@ def main() -> None:
         st.session_state.channels = list(options)
 
     selected = st.sidebar.multiselect("Marketing channels", options, key="channels")
+    # Filter campaign rows to the channels chosen in the sidebar.
     filtered = campaigns[campaigns["Channel"].isin(selected)].copy()
     channel_count = int(filtered["Channel"].nunique()) if not filtered.empty else 0
     max_min_share = int(100 / channel_count) if channel_count else 0
 
     spend_now = float(filtered["Spend"].sum()) if not filtered.empty else 0.0
+    # Collect the total budget with bounds that keep allocations practical.
     budget = st.sidebar.number_input(
         "Total marketing budget",
         min_value=1000,
@@ -763,6 +811,7 @@ def main() -> None:
         if channel_count > 100:
             st.sidebar.caption("Minimum share is 0% because more than 100 channels are selected.")
     else:
+        # Keep the minimum-share setting within the limit imposed by channel count.
         if "min_share" not in st.session_state:
             st.session_state.min_share = min(5, max_min_share)
         else:
@@ -786,6 +835,7 @@ def main() -> None:
         st.warning("Select at least one marketing channel to see results.")
         st.stop()
 
+    # Calculate channel and budget outputs once, then reuse them across UI sections.
     summary = channel_summary(filtered)
     colors = color_map(list(summary["Channel"]))
     plan = allocate_budget(summary, float(budget), float(min_share))
@@ -799,6 +849,7 @@ def main() -> None:
     lift = projected - historical_projection
     lift_pct = (lift / historical_projection * 100) if historical_projection else 0.0
 
+    # Render the top-level key performance indicators.
     metric_cols = st.columns(4)
     metric_cols[0].metric("Total spend", money(total_spend))
     metric_cols[1].metric("Total revenue", money(total_revenue))
@@ -813,12 +864,14 @@ def main() -> None:
 
     st.subheader("Channel performance")
     st.caption("Revenue above spend means the channel contributed more than it cost.")
+    # Split the performance section into grouped comparison and selectable chart views.
     left, right = st.columns(2)
     with left:
         st.markdown("**Spend and revenue**")
         render_chart(spend_revenue_chart(summary))
     with right:
         metric_col, view_col = st.columns(2)
+        # Let the user choose both metric and presentation style independently.
         selected_metric = metric_col.selectbox(
             "Channel metric",
             CHART_METRICS,
@@ -835,6 +888,7 @@ def main() -> None:
 
     st.subheader("ROI analysis")
     st.caption("ROI = ((Revenue − Spend) / Spend) × 100, calculated from each channel's totals.")
+    # Display the ROI extremes, ranked chart, and detailed channel table.
     render_extremes(summary)
     render_chart(roi_chart(summary, colors))
     performance_table(summary)
@@ -861,6 +915,7 @@ def main() -> None:
         "in proportion to positive ROI, so a channel below break-even keeps only the minimum."
     )
     projection_cols = st.columns(3)
+    # Show allocation size, expected revenue, and the change from the historical mix.
     projection_cols[0].metric("Budget to allocate", money(budget))
     projection_cols[1].metric("Projected revenue", money(projected))
     projection_cols[2].metric("Vs historical mix", money(lift), delta=f"{lift_pct:.1f}%")
@@ -871,6 +926,7 @@ def main() -> None:
     )
 
     chart_left, chart_right = st.columns((1.35, 1))
+    # Compare the two budget mixes side by side and show the recommended allocation.
     with chart_left:
         st.markdown("**Historical mix vs recommended**")
         render_chart(comparison_chart(plan, float(budget)))
@@ -879,10 +935,12 @@ def main() -> None:
         render_chart(allocation_chart(plan, colors))
 
     budget_table(plan)
+    # Export only the planning fields needed for reuse outside the dashboard.
     export = plan[
         ["Channel", "ROI", "Historical share", "Recommended share", "Recommended budget", "Projected revenue"]
     ]
     download_cols = st.columns(2)
+    # Offer separate downloads for allocation results and filtered source campaigns.
     with download_cols[0]:
         st.download_button(
             "Download allocation CSV",

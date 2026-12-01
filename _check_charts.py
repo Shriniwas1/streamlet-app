@@ -1,6 +1,7 @@
 import matplotlib.pyplot as plt
 import numpy as np
 
+# Import public chart helpers so this check verifies the real app behavior.
 from app import (
     CHART_METRICS,
     CHART_VIEWS,
@@ -24,6 +25,7 @@ summary = channel_summary(campaigns)
 colors = color_map(summary["Channel"].tolist())
 plan = allocate_budget(summary, 100_000, 5)
 
+# Track successful figures and close each one immediately after verification.
 figure_count = [0]
 
 
@@ -41,12 +43,14 @@ for figure in [
     allocation_chart(plan, colors),
 ]:
     check_chart(figure)
+# Exercise every selectable metric and chart-view combination.
 for metric in CHART_METRICS:
     for chart_view in CHART_VIEWS:
         check_chart(metric_chart(summary, metric, chart_view, colors))
 
 empty_summary = summary.iloc[0:0]
 empty_plan = plan.iloc[0:0]
+# Verify empty selections and missing-value cases return usable chart figures.
 for figure in [
     empty_chart("Empty selection"),
     spend_revenue_chart(empty_summary),

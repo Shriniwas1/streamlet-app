@@ -74,7 +74,7 @@ The dashboard includes:
 - **Campaign rows:** an expandable table of the filtered campaign-level input data.
 - **Explanations:** expandable panels describing ROI and the allocation calculation.
 
-Seaborn and Matplotlib charts are static images. Streamlit filters and controls update the charts when changed, but chart-level hover tooltips, zoom, pan, and clickable bars are not available. The current campaign schema has no date column, so the dashboard does not provide date filtering.
+Seaborn and Matplotlib charts are static images. Streamlit filters and controls update the charts when changed, but chart-level hover tooltips, zoom, pan, and clickable bars are not available. Plotly is not used or required. The current campaign schema has no date column, so the dashboard does not provide date filtering.
 
 ## CSV format
 
