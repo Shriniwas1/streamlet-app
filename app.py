@@ -7,10 +7,12 @@ Run from this folder:
 
 from __future__ import annotations
 
+import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
-import plotly.graph_objects as go
+import seaborn as sns
 import streamlit as st
+from matplotlib.ticker import FuncFormatter, PercentFormatter
 
 REQUIRED_COLUMNS = ["Channel", "Spend", "Impressions", "Clicks", "Conversions", "Revenue"]
 
@@ -22,6 +24,18 @@ CHANNEL_COLORS = {
     "LinkedIn Ads": "#EA580C",
 }
 FALLBACK_COLORS = ["#0891B2", "#CA8A04", "#4F46E5", "#BE123C", "#65A30D", "#0369A1"]
+CHART_METRICS = [
+    "Conversions",
+    "Spend",
+    "Revenue",
+    "Profit",
+    "ROI",
+    "CTR",
+    "Conversion rate",
+    "CPA",
+    "Revenue per $1",
+]
+CHART_VIEWS = ["Vertical bars", "Horizontal bars", "Line"]
 
 # Base ROAS is the revenue multiple each channel is built around.
 # LinkedIn is intentionally below 1 so the dashboard has one unprofitable channel.
@@ -286,119 +300,286 @@ def money_md(value: float, decimals: int = 0) -> str:
     return money(value, decimals).replace("$", r"\$")
 
 
-def style_chart(fig: go.Figure, height: int = 420) -> go.Figure:
-    fig.update_layout(
-        height=height,
-        margin=dict(l=8, r=8, t=36, b=8),
-        plot_bgcolor="rgba(0,0,0,0)",
-        paper_bgcolor="rgba(0,0,0,0)",
-        font=dict(family="Segoe UI, sans-serif", size=13, color="#142033"),
-        legend=dict(orientation="h", yanchor="bottom", y=1.02, x=0, title_text=""),
-        hoverlabel=dict(font_size=13),
-    )
+def style_chart(
+    fig: plt.Figure,
+    ax: plt.Axes,
+    title: str,
+    xlabel: str = "",
+    ylabel: str = "",
+    height: int = 420,
+    grid_axis: str = "y",
+) -> plt.Figure:
+    fig.set_size_inches(10, height / 100, forward=True)
+    fig.patch.set_facecolor("white")
+    ax.set_facecolor("white")
+    ax.set_title(title, loc="left", fontsize=14, fontweight="semibold", pad=14, color="#142033")
+    ax.set_xlabel(xlabel, color="#475569")
+    ax.set_ylabel(ylabel, color="#475569")
+    ax.tick_params(colors="#475569")
+    if grid_axis == "y":
+        ax.tick_params(axis="x", labelrotation=25)
+    ax.set_axisbelow(True)
+    ax.grid(axis=grid_axis, color="#E6E8EE", linewidth=0.8)
+    for spine in ("top", "right"):
+        ax.spines[spine].set_visible(False)
+    fig.tight_layout()
     return fig
 
 
-def spend_revenue_chart(summary: pd.DataFrame) -> go.Figure:
-    fig = go.Figure()
-    fig.add_bar(
-        name="Spend",
-        x=summary["Channel"],
-        y=summary["Spend"],
-        marker_color="#94A3B8",
-        hovertemplate="%{x}<br>Spend: $%{y:,.0f}<extra></extra>",
+def empty_chart(title: str) -> plt.Figure:
+    fig, ax = plt.subplots(figsize=(10, 4.2))
+    fig.patch.set_facecolor("white")
+    ax.set_facecolor("white")
+    ax.axis("off")
+    ax.set_title(title, loc="left", fontsize=14, fontweight="semibold", pad=14, color="#142033")
+    ax.text(
+        0.5,
+        0.5,
+        "No chart data is available for the current selection.",
+        ha="center",
+        va="center",
+        color="#64748B",
+        transform=ax.transAxes,
     )
-    fig.add_bar(
-        name="Revenue",
-        x=summary["Channel"],
-        y=summary["Revenue"],
-        marker_color="#1D4ED8",
-        hovertemplate="%{x}<br>Revenue: $%{y:,.0f}<extra></extra>",
-    )
-    fig.update_layout(barmode="group", bargap=0.28, bargroupgap=0.08)
-    fig.update_yaxes(tickprefix="$", tickformat=",", gridcolor="#E6E8EE", title="")
-    fig.update_xaxes(showgrid=False)
-    return style_chart(fig)
+    fig.tight_layout()
+    return fig
 
 
-def conversions_chart(summary: pd.DataFrame, colors: dict[str, str]) -> go.Figure:
-    fig = go.Figure(
-        go.Bar(
-            x=summary["Channel"],
-            y=summary["Conversions"],
-            marker_color=[colors[channel] for channel in summary["Channel"]],
-            hovertemplate="%{x}<br>%{y:,.0f} conversions<extra></extra>",
+def render_chart(fig: plt.Figure) -> None:
+    try:
+        st.pyplot(fig, use_container_width=True)
+    finally:
+        plt.close(fig)
+
+
+def _set_value_formatter(ax: plt.Axes, axis: str, metric: str) -> None:
+    formatter: FuncFormatter | PercentFormatter
+    if metric == "ROI":
+        formatter = FuncFormatter(lambda value, _: f"{value:,.1f}%")
+    elif metric in ("CTR", "Conversion rate"):
+        formatter = PercentFormatter(xmax=1, decimals=0)
+    elif metric in ("Spend", "Revenue", "Profit", "CPA", "Projected revenue"):
+        decimals = 2 if metric == "CPA" else 0
+        formatter = FuncFormatter(lambda value, _: money(value, decimals))
+    elif metric == "Revenue per $1":
+        formatter = FuncFormatter(lambda value, _: money(value, 2))
+    else:
+        formatter = FuncFormatter(lambda value, _: f"{value:,.0f}")
+
+    if axis == "x":
+        ax.xaxis.set_major_formatter(formatter)
+    else:
+        ax.yaxis.set_major_formatter(formatter)
+
+
+def spend_revenue_chart(summary: pd.DataFrame) -> plt.Figure:
+    if summary.empty:
+        return empty_chart("Spend and revenue by channel")
+    data = (
+        summary.melt(
+            id_vars="Channel",
+            value_vars=["Spend", "Revenue"],
+            var_name="Metric",
+            value_name="Amount",
         )
+        .replace([np.inf, -np.inf], np.nan)
+        .dropna(subset=["Amount"])
     )
-    fig.update_yaxes(tickformat=",", gridcolor="#E6E8EE", title="")
-    fig.update_xaxes(showgrid=False)
-    return style_chart(fig)
+    if data.empty:
+        return empty_chart("Spend and revenue by channel")
+
+    fig, ax = plt.subplots()
+    sns.barplot(
+        data=data,
+        x="Channel",
+        y="Amount",
+        hue="Metric",
+        hue_order=["Spend", "Revenue"],
+        order=summary["Channel"].tolist(),
+        palette={"Spend": "#94A3B8", "Revenue": "#1D4ED8"},
+        errorbar=None,
+        ax=ax,
+    )
+    ax.legend(title=None, frameon=False, ncol=2, loc="upper left", bbox_to_anchor=(0, 1.02))
+    _set_value_formatter(ax, "y", "Spend")
+    return style_chart(fig, ax, "Spend and revenue by channel", ylabel="Amount ($)")
 
 
-def roi_chart(summary: pd.DataFrame, colors: dict[str, str]) -> go.Figure:
-    ordered = summary.sort_values("ROI", ascending=True)
-    minimum = float(ordered["ROI"].min())
-    maximum = float(ordered["ROI"].max())
-    pad = max(abs(minimum), abs(maximum), 1) * 0.2
-    fig = go.Figure(
-        go.Bar(
-            x=ordered["ROI"],
-            y=ordered["Channel"],
-            orientation="h",
-            marker_color=[colors[channel] for channel in ordered["Channel"]],
-            text=[f"{value:,.1f}%" for value in ordered["ROI"]],
-            textposition="outside",
-            cliponaxis=False,
-            hovertemplate="%{y}<br>ROI: %{x:,.1f}%<extra></extra>",
+def metric_chart(
+    summary: pd.DataFrame,
+    metric: str,
+    chart_view: str,
+    colors: dict[str, str],
+) -> plt.Figure:
+    if metric not in CHART_METRICS:
+        raise ValueError(f"Unsupported chart metric: {metric}")
+    if chart_view not in CHART_VIEWS:
+        raise ValueError(f"Unsupported chart view: {chart_view}")
+    if summary.empty or metric not in summary.columns or "Channel" not in summary.columns:
+        return empty_chart(f"{metric} by channel")
+
+    data = summary[["Channel", metric]].copy()
+    data[metric] = pd.to_numeric(data[metric], errors="coerce")
+    data[metric] = data[metric].replace([np.inf, -np.inf], np.nan)
+    data = data.dropna(subset=[metric])
+    if data.empty:
+        return empty_chart(f"{metric} by channel")
+
+    channels = data["Channel"].tolist()
+    fig, ax = plt.subplots()
+    if chart_view == "Horizontal bars":
+        sns.barplot(
+            data=data,
+            x=metric,
+            y="Channel",
+            hue="Channel",
+            order=channels,
+            hue_order=channels,
+            palette=colors,
+            dodge=False,
+            errorbar=None,
+            ax=ax,
         )
-    )
-    fig.add_vline(x=0, line_width=1, line_dash="dot", line_color="#94A3B8")
-    fig.update_xaxes(range=[min(0, minimum) - pad * 0.25, max(0, maximum) + pad], ticksuffix="%")
-    fig.update_yaxes(showgrid=False)
-    fig.update_layout(margin=dict(l=8, r=64, t=12, b=8))
-    return style_chart(fig, height=380)
-
-
-def comparison_chart(plan: pd.DataFrame, budget: float) -> go.Figure:
-    historical = budget * plan["Historical share"]
-    fig = go.Figure()
-    fig.add_bar(
-        name="Historical mix",
-        x=plan["Channel"],
-        y=historical,
-        marker_color="#94A3B8",
-        hovertemplate="%{x}<br>Historical mix: $%{y:,.0f}<extra></extra>",
-    )
-    fig.add_bar(
-        name="Recommended",
-        x=plan["Channel"],
-        y=plan["Recommended budget"],
-        marker_color="#0F766E",
-        hovertemplate="%{x}<br>Recommended: $%{y:,.0f}<extra></extra>",
-    )
-    fig.update_layout(barmode="group", bargap=0.28, bargroupgap=0.08)
-    fig.update_yaxes(tickprefix="$", tickformat=",", gridcolor="#E6E8EE")
-    fig.update_xaxes(showgrid=False)
-    return style_chart(fig)
-
-
-def allocation_chart(plan: pd.DataFrame, colors: dict[str, str]) -> go.Figure:
-    fig = go.Figure(
-        go.Pie(
-            labels=plan["Channel"],
-            values=plan["Recommended budget"],
-            hole=0.58,
-            sort=False,
-            marker_colors=[colors[channel] for channel in plan["Channel"]],
-            textinfo="percent",
-            hovertemplate="%{label}<br>$%{value:,.0f}<br>%{percent}<extra></extra>",
+        if ax.get_legend() is not None:
+            ax.get_legend().remove()
+        ax.axvline(0, color="#94A3B8", linewidth=1, linestyle=":")
+        _set_value_formatter(ax, "x", metric)
+    elif chart_view == "Line":
+        sns.lineplot(data=data, x="Channel", y=metric, marker="o", linewidth=2.5, color="#1D4ED8", ax=ax)
+        _set_value_formatter(ax, "y", metric)
+    else:
+        sns.barplot(
+            data=data,
+            x="Channel",
+            y=metric,
+            hue="Channel",
+            order=channels,
+            hue_order=channels,
+            palette=colors,
+            dodge=False,
+            errorbar=None,
+            ax=ax,
         )
+        if ax.get_legend() is not None:
+            ax.get_legend().remove()
+        _set_value_formatter(ax, "y", metric)
+    grid_axis = "x" if chart_view == "Horizontal bars" else "y"
+    return style_chart(fig, ax, f"{metric} by channel", height=380, grid_axis=grid_axis)
+
+
+def conversions_chart(summary: pd.DataFrame, colors: dict[str, str]) -> plt.Figure:
+    return metric_chart(summary, "Conversions", "Vertical bars", colors)
+
+
+def roi_chart(summary: pd.DataFrame, colors: dict[str, str]) -> plt.Figure:
+    if summary.empty:
+        return empty_chart("ROI by channel")
+    ordered = summary[["Channel", "ROI"]].copy()
+    ordered["ROI"] = pd.to_numeric(ordered["ROI"], errors="coerce")
+    ordered = ordered.replace([np.inf, -np.inf], np.nan).dropna(subset=["ROI"])
+    if ordered.empty:
+        return empty_chart("ROI by channel")
+    ordered = ordered.sort_values("ROI", ascending=True)
+
+    fig, ax = plt.subplots()
+    channels = ordered["Channel"].tolist()
+    sns.barplot(
+        data=ordered,
+        x="ROI",
+        y="Channel",
+        hue="Channel",
+        order=channels,
+        hue_order=channels,
+        palette=colors,
+        dodge=False,
+        errorbar=None,
+        ax=ax,
     )
-    fig.update_layout(showlegend=True, margin=dict(l=8, r=8, t=36, b=8))
-    return style_chart(fig, height=420)
+    if ax.get_legend() is not None:
+        ax.get_legend().remove()
+    ax.axvline(0, color="#94A3B8", linewidth=1, linestyle=":")
+    _set_value_formatter(ax, "x", "ROI")
+    return style_chart(fig, ax, "ROI by channel", xlabel="ROI", height=380, grid_axis="x")
+
+
+def comparison_chart(plan: pd.DataFrame, budget: float) -> plt.Figure:
+    if plan.empty:
+        return empty_chart("Historical mix vs recommended budget")
+    data = plan[["Channel", "Historical share", "Recommended budget"]].copy()
+    data["Historical mix"] = budget * data.pop("Historical share")
+    data = (
+        data.melt(
+            id_vars="Channel",
+            value_vars=["Historical mix", "Recommended budget"],
+            var_name="Metric",
+            value_name="Budget",
+        )
+        .replace([np.inf, -np.inf], np.nan)
+        .dropna(subset=["Budget"])
+    )
+    if data.empty:
+        return empty_chart("Historical mix vs recommended budget")
+    data["Metric"] = data["Metric"].replace({"Recommended budget": "Recommended"})
+
+    fig, ax = plt.subplots()
+    sns.barplot(
+        data=data,
+        x="Channel",
+        y="Budget",
+        hue="Metric",
+        hue_order=["Historical mix", "Recommended"],
+        order=plan["Channel"].tolist(),
+        palette={"Historical mix": "#94A3B8", "Recommended": "#0F766E"},
+        errorbar=None,
+        ax=ax,
+    )
+    ax.legend(title=None, frameon=False, ncol=2, loc="upper left", bbox_to_anchor=(0, 1.02))
+    _set_value_formatter(ax, "y", "Spend")
+    return style_chart(fig, ax, "Historical mix vs recommended budget", ylabel="Budget ($)")
+
+
+def allocation_chart(plan: pd.DataFrame, colors: dict[str, str]) -> plt.Figure:
+    if plan.empty or "Recommended budget" not in plan.columns:
+        return empty_chart("Recommended budget share")
+    values = pd.to_numeric(plan["Recommended budget"], errors="coerce")
+    valid = values.notna() & np.isfinite(values) & values.gt(0)
+    data = plan.loc[valid, ["Channel"]].copy()
+    data["Recommended budget"] = values.loc[valid]
+    if data.empty:
+        return empty_chart("Recommended budget share")
+
+    chart_colors = [colors.get(channel, "#64748B") for channel in data["Channel"]]
+    fig, ax = plt.subplots()
+    wedges, _, _ = ax.pie(
+        data["Recommended budget"],
+        colors=chart_colors,
+        startangle=90,
+        counterclock=False,
+        wedgeprops={"width": 0.55, "edgecolor": "white", "linewidth": 2},
+        autopct=lambda percent: f"{percent:.0f}%" if percent >= 4 else "",
+        pctdistance=0.78,
+        textprops={"color": "#142033", "fontsize": 10},
+    )
+    ax.text(0, 0, "Recommended\nbudget", ha="center", va="center", fontsize=11, color="#475569")
+    labels = [
+        f"{channel}: {money(value)}"
+        for channel, value in zip(data["Channel"], data["Recommended budget"])
+    ]
+    ax.legend(wedges, labels, title=None, frameon=False, loc="center left", bbox_to_anchor=(0.88, 0.5))
+    ax.set_title("Recommended budget share", loc="left", fontsize=14, fontweight="semibold", pad=14, color="#142033")
+    fig.set_size_inches(10, 4.2, forward=True)
+    fig.patch.set_facecolor("white")
+    fig.tight_layout()
+    return fig
 
 
 def apply_theme() -> None:
+    sns.set_theme(
+        style="whitegrid",
+        context="notebook",
+        font="DejaVu Sans",
+        rc={"axes.spines.top": False, "axes.spines.right": False},
+    )
     st.markdown(
         """
         <style>
@@ -635,15 +816,27 @@ def main() -> None:
     left, right = st.columns(2)
     with left:
         st.markdown("**Spend and revenue**")
-        st.plotly_chart(spend_revenue_chart(summary), use_container_width=True)
+        render_chart(spend_revenue_chart(summary))
     with right:
-        st.markdown("**Conversions**")
-        st.plotly_chart(conversions_chart(summary, colors), use_container_width=True)
+        metric_col, view_col = st.columns(2)
+        selected_metric = metric_col.selectbox(
+            "Channel metric",
+            CHART_METRICS,
+            index=0,
+            key="channel_chart_metric",
+        )
+        selected_view = view_col.selectbox(
+            "Chart view",
+            CHART_VIEWS,
+            index=0,
+            key="channel_chart_view",
+        )
+        render_chart(metric_chart(summary, selected_metric, selected_view, colors))
 
     st.subheader("ROI analysis")
     st.caption("ROI = ((Revenue − Spend) / Spend) × 100, calculated from each channel's totals.")
     render_extremes(summary)
-    st.plotly_chart(roi_chart(summary, colors), use_container_width=True)
+    render_chart(roi_chart(summary, colors))
     performance_table(summary)
 
     with st.expander("How ROI is calculated"):
@@ -680,21 +873,30 @@ def main() -> None:
     chart_left, chart_right = st.columns((1.35, 1))
     with chart_left:
         st.markdown("**Historical mix vs recommended**")
-        st.plotly_chart(comparison_chart(plan, float(budget)), use_container_width=True)
+        render_chart(comparison_chart(plan, float(budget)))
     with chart_right:
         st.markdown("**Recommended share**")
-        st.plotly_chart(allocation_chart(plan, colors), use_container_width=True)
+        render_chart(allocation_chart(plan, colors))
 
     budget_table(plan)
     export = plan[
         ["Channel", "ROI", "Historical share", "Recommended share", "Recommended budget", "Projected revenue"]
     ]
-    st.download_button(
-        "Download allocation CSV",
-        export.to_csv(index=False).encode("utf-8"),
-        "budget_allocation.csv",
-        "text/csv",
-    )
+    download_cols = st.columns(2)
+    with download_cols[0]:
+        st.download_button(
+            "Download allocation CSV",
+            export.to_csv(index=False).encode("utf-8"),
+            "budget_allocation.csv",
+            "text/csv",
+        )
+    with download_cols[1]:
+        st.download_button(
+            "Download filtered campaigns CSV",
+            filtered.to_csv(index=False).encode("utf-8"),
+            "filtered_marketing_campaigns.csv",
+            "text/csv",
+        )
 
     with st.expander("How the recommendation is calculated"):
         st.markdown(

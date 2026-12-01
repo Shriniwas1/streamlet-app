@@ -23,9 +23,10 @@ A Streamlit application for exploring marketing campaign performance by channel 
 - Accepts campaign data from a CSV file and validates and cleans usable rows.
 - Filters the dashboard to selected channels.
 - Summarizes spend, revenue, profit, ROI, conversions, CTR, conversion rate, and CPA.
-- Visualizes spend versus revenue, conversions, ROI, and current versus recommended budget mix.
+- Visualizes spend versus revenue, selectable channel metrics, ROI, and current versus recommended budget mix with Seaborn and Matplotlib.
+- Lets you choose a channel metric and switch its chart between vertical bars, horizontal bars, and a line chart.
 - Estimates channel revenue under a new budget using each channel's historical revenue per dollar.
-- Downloads the sample dataset and recommended allocation as CSV files.
+- Downloads the sample dataset, filtered campaign rows, and recommended allocation as CSV files.
 
 ## Requirements and installation
 
@@ -61,16 +62,19 @@ Streamlit prints a local URL (usually `http://localhost:8501`) to open in your b
 3. If uploading, select a `.csv` file in **Campaign CSV**. Invalid or unreadable files produce an error in the dashboard.
 4. Choose one or more channels in **Marketing channels**. Selecting no channels stops the analysis until at least one is selected.
 5. Set **Total marketing budget** (from $1,000 to $10,000,000) and, when available, the **Minimum share per channel** slider.
-6. Review the performance and allocation sections. Use the download buttons to export either the sample campaigns or the allocation plan.
+6. In **Channel performance**, choose a metric and chart view. The spend/revenue comparison, ROI analysis, and budget charts remain visible alongside the selected view.
+7. Review the tables and allocation. Use the download buttons to export the sample data, filtered campaign rows, or allocation plan.
 
 The dashboard includes:
 
 - **Summary metrics:** total spend, total revenue, conversions, overall ROI, and profit.
-- **Channel performance:** grouped spend/revenue bars and a conversions chart.
+- **Channel performance:** grouped spend/revenue bars and a metric explorer for conversions, spend, revenue, profit, ROI, CTR, conversion rate, CPA, or revenue per dollar. The explorer supports vertical bars, horizontal bars, and line charts.
 - **ROI analysis:** highest- and lowest-ROI channel cards, a ranked ROI chart, and a channel performance table.
 - **Budget optimization:** projected revenue, comparison against the same budget using the historical spend mix, recommended allocation charts, and an allocation table.
 - **Campaign rows:** an expandable table of the filtered campaign-level input data.
 - **Explanations:** expandable panels describing ROI and the allocation calculation.
+
+Seaborn and Matplotlib charts are static images. Streamlit filters and controls update the charts when changed, but chart-level hover tooltips, zoom, pan, and clickable bars are not available. The current campaign schema has no date column, so the dashboard does not provide date filtering.
 
 ## CSV format
 
@@ -140,12 +144,14 @@ Application logic and UI are in [`app.py`](app.py).
 | `color_map(channels)` | Builds a channel-to-color mapping, applying fallback colors to unknown names. |
 | `money(value, decimals=0)` | Formats a number as a dollar amount, including negative values. |
 | `money_md(value, decimals=0)` | Formats currency for Markdown and escapes the dollar sign so Streamlit does not parse it as math. |
-| `style_chart(fig, height=420)` | Applies shared layout, typography, spacing, and hover-label styling to a Plotly figure. |
+| `style_chart(fig, ax, title, ...)` | Applies shared layout, typography, spacing, and grid styling to a Matplotlib figure. |
+| `metric_chart(summary, metric, chart_view, colors)` | Builds the selected metric chart in the selected bar or line view; missing values are omitted. |
 | `spend_revenue_chart(summary)` | Builds the grouped spend-versus-revenue bar chart. |
 | `conversions_chart(summary, colors)` | Builds the conversions-by-channel bar chart. |
 | `roi_chart(summary, colors)` | Builds a horizontal ROI chart with a zero reference line and negative ROI support. |
 | `comparison_chart(plan, budget)` | Compares the historical channel mix, scaled to the chosen budget, with the recommended budget. |
 | `allocation_chart(plan, colors)` | Builds the doughnut chart of recommended budget shares. |
+| `render_chart(fig)` | Renders a Matplotlib figure in Streamlit and closes it afterward. |
 | `apply_theme()` | Adds dashboard-specific CSS for content width, metric cards, and headings. |
 | `performance_table(summary)` | Displays the channel performance table with formatted numbers and percentages. |
 | `budget_table(plan)` | Displays the recommended allocation and projection table with formatted values. |
@@ -162,19 +168,28 @@ Application logic and UI are in [`app.py`](app.py).
 - **Streamlit** — web app, interactive controls, tables, and downloads.
 - **Pandas** — campaign data cleaning, aggregation, and CSV handling.
 - **NumPy** — reproducible sample generation and allocation calculations.
-- **Plotly** — interactive charts.
+- **Seaborn** — statistical chart rendering.
+- **Matplotlib** — chart figures, formatting, and Streamlit rendering.
 
 The [`.streamlit/config.toml`](.streamlit/config.toml) file sets the light theme colors and disables Streamlit usage-stat collection for this app. No API keys or advertising-platform integrations are required.
 
 ## Run the checks
 
-The project includes a lightweight calculation and data-cleaning check:
+Run the lightweight calculation and data-cleaning check:
 
 ```powershell
 python _check_math.py
 ```
 
 It verifies that generated data has valid channel/funnel counts, ROI calculations and sorting are consistent, budget allocations sum to the requested budget (including zero-minimum behavior), and invalid or incomplete campaign rows are handled.
+
+Run the chart checks independently:
+
+```powershell
+python _check_charts.py
+```
+
+The chart check exercises each chart helper and all selectable metric/view combinations, verifies empty and missing-value handling, and confirms that figures can be closed cleanly.
 
 ## Project files
 
@@ -183,5 +198,6 @@ It verifies that generated data has valid channel/funnel counts, ROI calculation
 | [`app.py`](app.py) | Dashboard calculations, chart helpers, and Streamlit UI. |
 | [`requirements.txt`](requirements.txt) | Python package requirements. |
 | [`_check_math.py`](_check_math.py) | Focused assertions for calculations and data validation. |
+| [`_check_charts.py`](_check_charts.py) | Chart rendering and empty-data checks. |
 | [`.streamlit/config.toml`](.streamlit/config.toml) | Streamlit theme and browser settings. |
 | [`.gitignore`](.gitignore) | Excludes virtual environments, Python caches, and local Streamlit secrets from Git. |

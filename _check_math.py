@@ -1,3 +1,5 @@
+from io import StringIO
+
 import pandas as pd
 
 from app import allocate_budget, channel_summary, generate_sample_data, prepare_campaigns
@@ -16,6 +18,10 @@ assert (clean["Clicks"] <= clean["Impressions"]).all()
 assert (clean["Conversions"] <= clean["Clicks"]).all()
 assert (clean["Spend"] > 0).all()
 
+uploaded, upload_dropped = prepare_campaigns(pd.read_csv(StringIO(clean.to_csv(index=False))))
+assert upload_dropped == 0
+pd.testing.assert_frame_equal(clean, uploaded, check_dtype=False)
+
 summary = channel_summary(clean)
 columns = ["Channel", "Spend", "Revenue", "Profit", "ROI"]
 print(summary[columns].to_string(index=False))
@@ -31,6 +37,21 @@ print("alloc sum", round(plan["Recommended budget"].sum(), 2))
 print(plan[["Channel", "ROI", "Recommended budget", "Recommended share"]].to_string(index=False))
 assert abs(plan["Recommended budget"].sum() - 100000) < 0.02
 assert (plan["Recommended budget"] >= 5000 - 0.05).all()
+allocation_export = pd.read_csv(
+    StringIO(
+        plan[
+            [
+                "Channel",
+                "ROI",
+                "Historical share",
+                "Recommended share",
+                "Recommended budget",
+                "Projected revenue",
+            ]
+        ].to_csv(index=False)
+    )
+)
+assert abs(allocation_export["Recommended budget"].sum() - 100000) < 0.02
 linkedin = plan.set_index("Channel").loc["LinkedIn Ads"]
 assert abs(linkedin["Recommended budget"] - 5000) < 0.05
 
